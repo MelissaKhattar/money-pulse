@@ -93,7 +93,7 @@
   .controls-row {
     display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap;
   }
-  select#period {
+  select#period, select#year {
     appearance: none; -webkit-appearance: none;
     background: var(--surface); color: var(--text-primary);
     border: 1px solid var(--border-strong); border-radius: 8px;
@@ -101,7 +101,7 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238b9089' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat; background-position: right 12px center; cursor: pointer;
   }
-  select#period:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  select#period:focus-visible, select#year:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button.iconbtn {
     display: inline-flex; align-items: center; gap: 6px;
     background: var(--surface); color: var(--text-primary);
@@ -182,9 +182,10 @@
   <header class="top">
     <div class="brand">
       <h1>Money Pulse</h1>
-      <div class="tag">2026 Finance Tracker — household budget</div>
+      <div class="tag" id="tagLine">2027 Finance Tracker, household budget</div>
     </div>
     <div class="controls-row">
+      <select id="year" aria-label="Year"></select>
       <select id="period" aria-label="Time period"></select>
       <button class="iconbtn" id="refreshBtn" type="button">
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M12.25 7a5.25 5.25 0 1 1-1.6-3.78M12.25 1.75v3.5h-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -192,7 +193,7 @@
       </button>
       <span class="status-pill" id="statusPill"><span class="status-dot"></span><span id="statusText">Loading…</span></span>
     </div>
-    <div class="banner" id="connectBanner">Couldn't reach the sheet — showing the last saved numbers.</div>
+    <div class="banner" id="connectBanner">Couldn't reach the sheet. Check your connection and press Refresh.</div>
   </header>
 
   <section id="balanceSection">
@@ -215,7 +216,7 @@
   </section>
 
   <footer class="foot">
-    <span>Source: <a class="src-link" href="https://docs.google.com/spreadsheets/d/1Z1ivP_U5SBPFDdwCHY-u6HhZ4SnGk5VxW_6D2ROMN28/edit" target="_blank" rel="noopener">2026 Finance Tracker</a></span>
+    <span>Source: <a class="src-link" id="srcLink" href="https://docs.google.com/spreadsheets/d/1cFsu_WcZU8_nklkntbr79ZcaWnRd2-1LofGak40NY2Q/edit" target="_blank" rel="noopener">2027 Finance Tracker</a></span>
     <span id="lastUpdated">—</span>
   </footer>
 </div>
@@ -224,8 +225,17 @@
 (function () {
   "use strict";
 
-  var SHEET_ID = "1Z1ivP_U5SBPFDdwCHY-u6HhZ4SnGk5VxW_6D2ROMN28";
-  var CSV_BASE = "https://docs.google.com/spreadsheets/d/" + SHEET_ID + "/gviz/tq?tqx=out:csv&sheet=";
+  // One tracker sheet per year (each shared "anyone with the link can view").
+  // To add a new year: add its sheet ID here, put it first in YEAR_ORDER,
+  // and add a snapshot below.
+  var YEARS = {
+    "2027": "1cFsu_WcZU8_nklkntbr79ZcaWnRd2-1LofGak40NY2Q",
+    "2026": "1Z1ivP_U5SBPFDdwCHY-u6HhZ4SnGk5VxW_6D2ROMN28"
+  };
+  var YEAR_ORDER = ["2027", "2026"];
+  function csvBase(year) {
+    return "https://docs.google.com/spreadsheets/d/" + YEARS[year] + "/gviz/tq?tqx=out:csv&sheet=";
+  }
   var REFRESH_MS = 5 * 60 * 1000;
 
   var MONTHS_FULL = ["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -242,70 +252,49 @@
     { emoji: "💰", name: "Investment",        varc: "--c9" }
   ];
 
-  // Last known-good snapshot: used for the first paint and if the live
-  // fetch fails (e.g. offline).
-  var SNAPSHOT = {
-    fetchedAt: "2026-09-25T10:00:00Z",
-    categories: [
-      { monthlyGoal: [1208,1208,1208,1208,0,0,0,0,950,1000,1000,1500],
-        monthlyActual: [980.09,1114.58,962.47,1208.67,1271.52,1077.93,1522.73,1204.63,838.61,0,0,0],
-        annualGoal: 4450.00, annualActual: 10181.23 },
-      { monthlyGoal: [2600,2600,2600,2600,0,0,0,0,3800,3000,3000,3000],
-        monthlyActual: [3044.76,2384.56,2804.49,2841.06,2387.32,2420.23,2445.51,3773.12,1424.85,0,0,0],
-        annualGoal: 12800.00, annualActual: 23525.90 },
-      { monthlyGoal: [12.5,12.5,12.5,12.5,0,0,0,0,75,25,25,25],
-        monthlyActual: [3.00,2.99,142.99,29.77,25.77,25.77,59.62,25.77,75.08,0,0,0],
-        annualGoal: 150.00, annualActual: 390.76 },
-      { monthlyGoal: [316.66,316.66,316.66,316.66,0,0,0,0,175,50,50,50],
-        monthlyActual: [317.31,218.53,248.02,337.15,335.37,287.90,189.46,512.21,171.44,0,0,0],
-        annualGoal: 325.00, annualActual: 2617.39 },
-      { monthlyGoal: [291.66,291.66,291.66,291.66,0,0,0,0,200,291.66,291.66,291.66],
-        monthlyActual: [595.19,261.82,319.44,291.41,173.72,417.70,309.30,472.66,90.51,0,0,0],
-        annualGoal: 1074.98, annualActual: 2931.75 },
-      { monthlyGoal: [333.33,333.33,333.33,333.33,0,0,0,0,253,200,200,200],
-        monthlyActual: [154.16,289.97,366.03,388.51,176.29,173.46,172.04,237.95,253.34,0,0,0],
-        annualGoal: 853.00, annualActual: 2211.75 },
-      { monthlyGoal: [333.33,333.33,333.33,333.33,0,0,0,0,321,100,100,100],
-        monthlyActual: [354.90,138.21,413.78,1592.24,177.26,379.02,274.93,270.76,321.53,0,0,0],
-        annualGoal: 621.00, annualActual: 3922.63 },
-      { monthlyGoal: [583.33,583.33,583.33,583.33,0,0,0,0,2050,300,0,0],
-        monthlyActual: [1119.92,350.90,1245.25,195.90,1146.87,756.53,2107.36,302.19,2047.07,0,0,0],
-        annualGoal: 2350.00, annualActual: 9271.99 },
-      { monthlyGoal: [416.66,416.66,416.66,416.66,0,0,0,0,340,500,500,500],
-        monthlyActual: [3346.61,895.25,1924.00,0.00,0.00,300.00,250.00,0.00,340.00,0,0,0],
-        annualGoal: 1840.00, annualActual: 7055.86 }
-    ],
-    balance: {
-      monthly: [
-        {income:7718.67, expenses:6569.33, net:1149.34},
-        {income:7840.92, expenses:4761.56, net:3079.36},
-        {income:8252.78, expenses:6502.47, net:1750.31},
-        {income:7798.38, expenses:6884.71, net:913.67},
-        {income:8212.08, expenses:5694.12, net:2517.96},
-        {income:7349.80, expenses:5538.54, net:1811.26},
-        {income:7877.59, expenses:7080.95, net:796.64},
-        {income:8436.51, expenses:6799.29, net:1637.22},
-        {income:7638.53, expenses:5222.43, net:2416.10},
-        {income:0, expenses:0, net:0},
-        {income:0, expenses:0, net:0},
-        {income:0, expenses:0, net:0}
-      ],
-      total: {income:71125.26, expenses:55053.40, net:16071.86}
-    }
-  };
+  // No figures are stored in this public page: every number comes live from
+  // the year's sheet. EMPTY is only shown until the sheet loads, or if it can't.
+  function zeros() { return [0,0,0,0,0,0,0,0,0,0,0,0]; }
+  function emptyData() {
+    var cats = [];
+    for (var i = 0; i < 9; i++) cats.push({ monthlyActual: zeros(), monthlyGoal: zeros(), annualActual: 0, annualGoal: 0 });
+    var monthly = [];
+    for (var m = 0; m < 12; m++) monthly.push({ income: 0, expenses: 0, net: 0 });
+    return { categories: cats, balance: { monthly: monthly, total: { income: 0, expenses: 0, net: 0 } } };
+  }
 
-  var state = { data: SNAPSHOT };
+  function defaultYear() {
+    var y = String(new Date().getFullYear());
+    return YEARS[y] ? y : YEAR_ORDER[0];
+  }
+  var state = { year: defaultYear(), data: null };
+  state.data = emptyData();
   var eur = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
   var eurPrecise = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" });
 
   function todayMonthIndex() { return new Date().getMonth(); }
 
+  function isCurrentYear() { return state.year === String(new Date().getFullYear()); }
+
+  function fillYearSelect() {
+    var sel = document.getElementById("year");
+    sel.innerHTML = "";
+    YEAR_ORDER.forEach(function (y) {
+      var opt = document.createElement("option");
+      opt.value = y;
+      opt.textContent = y;
+      sel.appendChild(opt);
+    });
+    sel.value = state.year;
+  }
+
   function fillPeriodSelect() {
     var sel = document.getElementById("period");
-    var cur = todayMonthIndex();
+    var cur = isCurrentYear() ? todayMonthIndex() : -1;
+    sel.innerHTML = "";
     var optAll = document.createElement("option");
     optAll.value = "all";
-    optAll.textContent = "All of 2026";
+    optAll.textContent = "All of " + state.year;
     sel.appendChild(optAll);
     for (var m = 0; m < 12; m++) {
       var opt = document.createElement("option");
@@ -313,12 +302,13 @@
       opt.textContent = MONTHS_FULL[m] + (m === cur ? " (current)" : "");
       sel.appendChild(opt);
     }
-    sel.value = String(cur);
+    // Current year opens on this month; past years open on the full year.
+    sel.value = cur >= 0 ? String(cur) : "all";
   }
 
   function periodLabel(period) {
-    if (period === "all") return "All of 2026";
-    return MONTHS_FULL[parseInt(period, 10)] + " 2026";
+    if (period === "all") return "All of " + state.year;
+    return MONTHS_FULL[parseInt(period, 10)] + " " + state.year;
   }
 
   function readPeriod() {
@@ -481,8 +471,8 @@
     return isNaN(n) ? 0 : n;
   }
 
-  function fetchSheet(name) {
-    var url = CSV_BASE + encodeURIComponent(name) + "&_=" + Date.now();
+  function fetchSheet(year, name) {
+    var url = csvBase(year) + encodeURIComponent(name) + "&_=" + Date.now();
     return fetch(url, { cache: "no-store" }).then(function (res) {
       if (!res.ok) throw new Error("HTTP " + res.status + " for sheet " + name);
       return res.text();
@@ -522,14 +512,19 @@
     return { categories: categories, balance: { monthly: monthly, total: total } };
   }
 
+  var loadToken = 0;
+
   function refresh(isManual) {
     var refreshBtn = document.getElementById("refreshBtn");
     if (isManual) refreshBtn.classList.add("spinning");
+    var year = state.year;
+    var token = ++loadToken;
     Promise.all([
-      fetchSheet("PERSONAL"),
-      fetchSheet("MONTHLY GOALS"),
-      fetchSheet("BALANCE")
+      fetchSheet(year, "PERSONAL"),
+      fetchSheet(year, "MONTHLY GOALS"),
+      fetchSheet(year, "BALANCE")
     ]).then(function (results) {
+      if (token !== loadToken) return; // year changed while loading
       var data = parseLiveData(results[0], results[1], results[2]);
       state.data = data;
       render();
@@ -537,6 +532,7 @@
       showBanner(false);
       setLastUpdated(Date.now());
     }).catch(function (err) {
+      if (token !== loadToken) return;
       setStatus("error", "Couldn't reach the sheet");
       showBanner(true);
     }).finally(function () {
@@ -546,13 +542,24 @@
 
   // ---- Boot ----------------------------------------------------------
 
-  fillPeriodSelect();
+  function selectYear(year) {
+    state.year = year;
+    state.data = emptyData();
+    document.getElementById("tagLine").textContent = year + " Finance Tracker, household budget";
+    var link = document.getElementById("srcLink");
+    link.textContent = year + " Finance Tracker";
+    link.href = "https://docs.google.com/spreadsheets/d/" + YEARS[year] + "/edit";
+    fillPeriodSelect();
+    render();
+    setStatus("", "Loading " + year + "…");
+    refresh(false);
+  }
+
+  fillYearSelect();
+  document.getElementById("year").addEventListener("change", function (e) { selectYear(e.target.value); });
   document.getElementById("period").addEventListener("change", render);
   document.getElementById("refreshBtn").addEventListener("click", function () { refresh(true); });
-  setLastUpdated(SNAPSHOT.fetchedAt);
-  render();
-  setStatus("", "Loading live data…");
-  refresh(false);
+  selectYear(state.year);
   setInterval(function () { refresh(false); }, REFRESH_MS);
 })();
 </script>
